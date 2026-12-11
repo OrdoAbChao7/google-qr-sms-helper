@@ -2,7 +2,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/Manifest-V3-1a73e8?style=flat-square&logo=googlechrome&logoColor=white" alt="Manifest V3" />
-  <img src="https://img.shields.io/badge/Version-1.1.0-34a853?style=flat-square" alt="Version 1.1.0" />
+  <img src="https://img.shields.io/badge/Version-1.1.1-34a853?style=flat-square" alt="Version 1.1.1" />
   <img src="https://img.shields.io/badge/License-MIT-fbbc04?style=flat-square" alt="MIT License" />
   <img src="https://img.shields.io/badge/Platform-Chrome%20%7C%20Edge%20%7C%20Brave-ea4335?style=flat-square" alt="Platform" />
 </p>
@@ -17,7 +17,7 @@
 ## 📦 一、安装教程 (Installation)
 
 ### 方式 1：直接下载 Release 压缩包（推荐新手）
-1. 前往本仓库的 **[Releases 页面](https://github.com/havenicec/google-qr-sms-helper/releases/latest)**，下载最新的 `google-qr-sms-helper-v1.1.0.zip` 并解压到本地文件夹。
+1. 前往本仓库的 **[Releases 页面](https://github.com/havenicec/google-qr-sms-helper/releases/latest)**，下载最新的 `google-qr-sms-helper-v1.1.1.zip` 并解压到本地文件夹。
 2. 打开 Chrome / Edge / Brave 浏览器，在地址栏输入 `chrome://extensions/` 并回车。
 3. 打开页面右上角的 **「开发者模式 (Developer mode)」** 开关。
 4. 点击左上角的 **「加载已解压的扩展程序 (Load unpacked)」**，选中刚才解压出来的文件夹即可完成安装。
@@ -76,6 +76,15 @@ git clone https://github.com/havenicec/google-qr-sms-helper.git
 ### Q3: 点击「一键降级」提示“未能在当前页面识别到二维码”怎么办？
 - 请确认使用的是 **Chrome / Edge 88+** 浏览器（支持原生 `BarcodeDetector` 接口），并等待页面上的黑色二维码图案完全显示后再点击按钮。
 
+### Q4: 提示 “Failed to fetch / 网络请求被拦截” 怎么办？
+- 从 v1.1.1 起，插件会先走后台 `Service Worker` 请求；若被浏览器网络层拦截，会**自动改在同一页面内以同源身份重试一次**，并在面板下方的日志区逐步打印 `短链 / initiate / RPC MypxBd / consent / RPC YDtwf` 每一步的 HTTP 状态与长度，方便定位卡在哪一环。
+- 如果两种方式都失败：检查代理 / VPN 是否对扩展生效（部分机场只在浏览器渲染层生效）、广告拦截类插件是否误杀 `accounts.google.com`、或直接确认 `https://accounts.google.com` 能否在无痕窗口打开。
+- 面板顶部若显示 `[step]` 前缀（如 `[parse]`、`[consent-uuid]`、`[rpc:YDtwf]`），说明前面的网络请求都通了，问题出在该步骤的参数解析或会话失效，此时请在二维码页刷新后重试。
+
+### Q5: 在 Cloud Console 点「自动点击 Cloud Shell 终端图标」没反应 / 找不到按钮？
+- v1.1.1 改用 `pointerdown/mousedown/click` 多点合成事件点击，以适配 Angular Material 按钮；并会轮询等待最多 25 秒直到 `Verify` 按钮出现后自动点击。
+- 若提示“未找到终端按钮”，面板会列出页面当前可见按钮的文本，可用于判断是「项目未创建」、「Cloud Shell 被组织策略禁用」还是「页面尚未加载完成」。
+
 ---
 
 ## ✨ 四、技术原理与工作流 (Architecture & Workflow)
@@ -110,12 +119,27 @@ google-qr-sms-helper/
 ├── assets/
 │   └── cloud-shell-verify.png  # Cloud Shell Verify 入口示意图
 ├── manifest.json               # Chrome Extension Manifest V3 配置文件
-├── background.js               # DNR 全路径 iPad Mini 请求头伪装 + [3,null,4] RPC 注入
-├── content.js                  # 悬浮控制面板 + BarcodeDetector 二维码识别 + URL 清洗跳转
+├── background.js               # DNR 全路径 iPad Mini 请求头伪装 + [3,null,4] RPC 注入（含分步重试与页面内同源兜底）
+├── content.js                  # 悬浮控制面板 + BarcodeDetector 二维码识别 + 分步日志 + 合成事件点击 + URL 清洗跳转
 ├── ua_spoof.js                 # Main-world navigator 属性对齐
 ├── LICENSE                     # MIT 开源协议
 └── README.md                   # 项目说明与图文教程
 ```
+
+---
+
+## 🗒️ 五、更新日志 (Changelog)
+
+### v1.1.1（稳定性修复版）
+- **分步重试 + 可读日志**：短链解析、`initiate` 页面、`batchexecute` RPC、`consent` 页面全部加上一次重试与 `[step]` 步骤标记，失败时面板直接显示是哪一步、哪个 HTTP 状态码挂了。
+- **页面内同源兜底**：后台 `Service Worker` 的网络请求被拦截（`Failed to fetch`）时，自动用 `chrome.scripting.executeScript` 在 `accounts.google.com` 页面上下文里以同源身份重跑同一套流程，无需手动折腾代理。
+- **更稳的按钮点击**：Cloud Shell 终端图标改为多选择器 + 属性/文本模糊匹配，并使用 `pointerdown/mousedown/mouseup/click` 合成事件序列，兼容 Angular Material 的 event listener。
+- **自动等待 Verify**：点击终端后轮询最多 25 秒等待底部 `Verify` 按钮出现并自动点击。
+- **诊断信息**：找不到终端按钮时列出页面可见按钮文本；二维码页日志区实时滚动显示每一步请求。
+- **参数提取更宽容**：`g.co` 短链页面解析失败不再直接中断，而是继续尝试直接请求；缺参数时明确指出缺的是 `SNlM0e / Qzxixc / TL` 中的哪一个。
+
+### v1.1.0（首个发布版）
+- 通过 `declarativeNetRequest` 全路径伪装 `iPad Mini` UA，注入 `[3,null,4]` 降级状态，一键将二维码验证降级回短信验证码。
 
 ---
 

@@ -24,30 +24,133 @@
 
   document.body.appendChild(panel);
 
+  // ---------- Cloud Console：唤起 Cloud Shell -> Verify ----------
+  function visible(el) {
+    if (!el || !el.getBoundingClientRect) return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  }
+
+  function attrText(el) {
+    return [
+      el.getAttribute && el.getAttribute("aria-label"),
+      el.getAttribute && el.getAttribute("mattooltip"),
+      el.getAttribute && el.getAttribute("data-tooltip"),
+      el.getAttribute && el.getAttribute("title"),
+      el.getAttribute && el.getAttribute("id"),
+      el.className && String(el.className),
+      el.textContent
+    ].filter(Boolean).join(" ");
+  }
+
+  function findCloudShellButton() {
+    const sels = [
+      'button[aria-label*="Cloud Shell" i]',
+      '[aria-label*="Cloud Shell" i]',
+      '[mattooltip*="Cloud Shell" i]',
+      '#cloudshell-activator',
+      '[id*="cloudshell" i]',
+      '[id*="devshell" i]',
+      'a[href*="cloudshell" i]',
+      '[class*="cloudshell" i]',
+      '[class*="devshell" i]',
+      'button[aria-label*="终端"]',
+      '[aria-label*="终端"]'
+    ];
+    for (const s of sels) {
+      const els = Array.from(document.querySelectorAll(s)).filter(visible);
+      if (els.length) return els[0];
+    }
+    // 兜底：扫描所有可点击元素，按属性/文本模糊匹配
+    const cands = Array.from(document.querySelectorAll('button, a, [role="button"], .mat-icon-button, .devshell-activator')).filter(visible);
+    return cands.find(el => /cloud\s*shell|终端|terminal/i.test(attrText(el))) || null;
+  }
+
+  // Angular/Material 按钮常监听 pointerdown，单靠 .click() 无效
+  function clickHard(el) {
+    if (!el) return false;
+    el.scrollIntoView({ block: "center" });
+    const r = el.getBoundingClientRect();
+    const opts = { bubbles: true, cancelable: true, composed: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, button: 0 };
+    try { el.dispatchEvent(new PointerEvent("pointerover", opts)); } catch (e) {}
+    try { el.dispatchEvent(new MouseEvent("mouseover", opts)); } catch (e) {}
+    try { el.dispatchEvent(new PointerEvent("pointerdown", opts)); } catch (e) {}
+    try { el.dispatchEvent(new MouseEvent("mousedown", opts)); } catch (e) {}
+    try { el.dispatchEvent(new PointerEvent("pointerup", opts)); } catch (e) {}
+    try { el.dispatchEvent(new MouseEvent("mouseup", opts)); } catch (e) {}
+    try { el.click(); } catch (e) {}
+    return true;
+  }
+
+  function findVerifyButton() {
+    const cands = Array.from(document.querySelectorAll('button, a, [role="button"]')).filter(visible);
+    return cands.find(el => /^(verify|验证|验证身份|确认)$/i.test((el.textContent || "").trim()))
+        || cands.find(el => /\bverify\b|验证你的账号|验证身份/i.test(attrText(el)));
+  }
+
+  // 轮询等待元素出现
+  function waitFor(finder, timeoutMs, onFound, onTimeout) {
+    const t0 = Date.now();
+    const tick = () => {
+      const el = finder();
+      if (el) return onFound(el);
+      if (Date.now() - t0 > timeoutMs) return onTimeout && onTimeout();
+      setTimeout(tick, 600);
+    };
+    tick();
+  }
+
   if (isCloudConsole) {
-    statusEl.textContent = "第一步：点击右上角终端图标 [>_] 唤出 Verify 弹窗，或点下方按钮自动唤起";
+    statusEl.textContent = "第一步：点下方按钮唤起 Cloud Shell（或手动点右上角 [>_] 图标）";
     btn.textContent = "1. 自动点击 Cloud Shell 终端图标";
+
+    const diag = document.createElement("div");
+    diag.style.cssText = "font-size:11px;color:#c9dcff;line-height:1.35;white-space:pre-wrap;max-height:90px;overflow:auto;";
+    panel.appendChild(diag);
+
     btn.onclick = () => {
-      const shellBtn = document.querySelector('button[aria-label*="Cloud Shell"], button[mattooltip*="Cloud Shell"], [id*="cloudshell"]');
-      if (shellBtn) {
-        shellBtn.click();
-        statusEl.textContent = "✅ 已点击终端图标，等待底部弹出 Verify 按钮...";
-        setTimeout(() => {
-          const allBtns = Array.from(document.querySelectorAll("button, a"));
-          const verifyBtn = allBtns.find(b => b.textContent.trim() === "Verify");
-          if (verifyBtn) {
-            verifyBtn.click();
-            statusEl.textContent = "✅ 已自动点击 Verify 按钮！";
-          }
-        }, 2500);
-      } else {
-        statusEl.textContent = "⚠️ 未找到终端按钮，请手动点击右上角 [>_] 图标";
+      btn.disabled = true;
+      diag.textContent = "";
+      statusEl.textContent = "正在查找终端图标...";
+
+      const shellBtn = findCloudShellButton();
+      if (!shellBtn) {
+        const sample = Array.from(document.querySelectorAll('button, a, [role="button"]'))
+          .filter(visible)
+          .slice(0, 40)
+          .map(el => (el.getAttribute("aria-label") || el.textContent || "").trim().replace(/\s+/g, " ").slice(0, 28))
+          .filter(Boolean)
+          .slice(0, 12);
+        statusEl.textContent = "⚠️ 未找到终端按钮。可能原因：未创建项目 / Cloud Shell 被组织策略禁用 / 页面未加载完。";
+        diag.textContent = "页面可见按钮：\n" + sample.map(s => "· " + s).join("\n");
+        btn.disabled = false;
+        btn.textContent = "重试查找终端图标";
+        return;
       }
+
+      clickHard(shellBtn);
+      statusEl.textContent = "✅ 已点击终端图标，等待底部弹出 Verify 按钮...";
+
+      waitFor(findVerifyButton, 25000, (verifyBtn) => {
+        clickHard(verifyBtn);
+        statusEl.textContent = "✅ 已自动点击 Verify！等待二维码页面出现。";
+      }, () => {
+        statusEl.textContent = "⚠️ 没等到 Verify 按钮，请手动点底部的 Verify（或检查 Cloud Shell 是否报错）。";
+        btn.disabled = false;
+        btn.textContent = "重新点击终端图标";
+      });
     };
   } else if (isQrPage) {
     statusEl.textContent = "已检测到二维码验证页，点击下方按钮一键注入 [3,null,4] 并跳入选择页";
     btn.textContent = "⚡ 一键降级到短信选择框";
     btn.onclick = runDowngrade;
+  }
+
+  // 二维码页的调试日志区
+  const diagEl = isQrPage ? document.createElement("div") : null;
+  if (diagEl) {
+    diagEl.style.cssText = "font-size:11px;color:#c9dcff;line-height:1.35;white-space:pre-wrap;max-height:130px;overflow:auto;";
+    panel.appendChild(diagEl);
   }
 
   async function extractQrUrlFromPage() {
@@ -83,6 +186,34 @@
     throw new Error("未能在当前页面识别到二维码，请确认二维码图片已加载");
   }
 
+  // 先走后路 service worker；若被网络层拦截（Failed to fetch），自动改在页面内同源重试
+  async function callDowngrade(qrUrl) {
+    let res = null;
+    try {
+      res = await chrome.runtime.sendMessage({ action: "downgradeQr", qrUrl });
+    } catch (e) {
+      res = { ok: false, error: String(e && e.message || e), log: [] };
+    }
+    const failed = !res || (!res.ok && /Failed to fetch|NetworkError|Load failed|network/i.test(String(res.error || "")));
+    if (!failed) return res;
+
+    statusEl.textContent = "⚠️ 后台请求被网络层拦截，已自动改在页面内同源重试...";
+    diagEl.textContent = (Array.isArray(res.log) ? res.log.join("\n") + "\n----\n" : "") + "切换到页面内同源请求...";
+    let res2 = null;
+    try {
+      res2 = await chrome.runtime.sendMessage({ action: "downgradeInPage", qrUrl });
+    } catch (e) {
+      res2 = { ok: false, error: "页面内重试通道异常: " + String(e && e.message || e), log: [] };
+    }
+    if (res2 && res2.ok) return res2;
+    return {
+      ok: false,
+      error: (res2 && res2.error) || (res && res.error) || "两次请求均失败",
+      step: "in-page",
+      log: [].concat((res && res.log) || [], ["---- 页面内重试 ----"], (res2 && res2.log) || [])
+    };
+  }
+
   async function runDowngrade() {
     try {
       btn.disabled = true;
@@ -90,9 +221,19 @@
       const qrUrl = await extractQrUrlFromPage();
       statusEl.textContent = "已提取二维码，正在后台注入 [3,null,4]...";
 
-      const res = await chrome.runtime.sendMessage({ action: "downgradeQr", qrUrl });
-      if (!res || !res.ok) {
-        throw new Error(res ? res.error : "后台请求失败");
+      diagEl.textContent = "二维码: " + qrUrl.slice(0, 100);
+      const res = await callDowngrade(qrUrl);
+      if (!res) {
+        throw new Error("后台无响应（Service Worker 可能已崩溃，到 chrome://extensions 重新加载扩展）");
+      }
+      if (Array.isArray(res.log) && res.log.length) {
+        diagEl.textContent = res.log.join("\n");
+        diagEl.scrollTop = diagEl.scrollHeight;
+      }
+      if (!res.ok) {
+        const err = new Error(res.error || "后台请求失败");
+        err.step = res.step;
+        throw err;
       }
       if (!res.ydResp.includes("[3,null,4]")) {
         statusEl.textContent = "⚠️ 服务端返回: " + res.ydResp.slice(0, 80);
@@ -117,7 +258,11 @@
       }
       location.replace(targetUrl);
     } catch (e) {
-      statusEl.textContent = "❌ " + e.message;
+      const cause = String(e.message || e);
+      statusEl.textContent = "❌ " + (e.step ? "[" + e.step + "] " : "") + cause;
+      if (/Failed to fetch|NetworkError|Load failed/i.test(cause)) {
+        statusEl.textContent += "\n→ 浏览器/扩展层网络请求被拦截：检查代理或 VPN 是否对扩展生效、广告拦截插件是否误杀、或 accounts.google.com 是否可直达。";
+      }
       btn.disabled = false;
       btn.textContent = "重试一键降级";
     }
